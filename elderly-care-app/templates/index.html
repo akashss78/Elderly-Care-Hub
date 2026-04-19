@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ElderCare AI Assistant</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app-wrapper">
+
+        <!-- Header -->
+        <header class="header">
+            <div class="header-content">
+                <div class="header-icon">❤️</div>
+                <div>
+                    <h1 class="header-title">ElderCare AI Assistant</h1>
+                    <p class="header-subtitle">Your Personal Health &amp; Wellness Companion</p>
+                </div>
+            </div>
+            <div class="status-bar">
+                <div class="status-dot" id="statusDot"></div>
+                <span id="statusText">System Ready</span>
+            </div>
+        </header>
+
+        <main class="main-content">
+
+            <!-- Voice Assistant Banner -->
+            <div class="voice-banner">
+                <div class="voice-banner-text">
+                    <span class="voice-icon">🎤</span>
+                    <span id="voiceStatus">Click the microphone to speak to your AI Assistant</span>
+                </div>
+                <button class="btn-voice-large" id="speakBtn" onclick="startVoiceInput()">
+                    <span id="micIcon">🎤</span>
+                    <span id="micText">Speak</span>
+                </button>
+            </div>
+
+            <!-- Alert Banner (hidden by default) -->
+            <div class="alert-banner" id="alertBanner" style="display:none;"></div>
+
+            <div class="grid-layout">
+
+                <!-- Left Column: Mood Detection -->
+                <div class="card">
+                    <div class="card-header">
+                        <div class="card-icon mood-icon">😊</div>
+                        <div>
+                            <h2 class="card-title">Mood Detection</h2>
+                            <p class="card-subtitle">Tell us how you feel</p>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">How are you feeling today?</label>
+                        <textarea
+                            id="moodText"
+                            class="form-textarea"
+                            placeholder="Type how you feel... or use the microphone above to speak"
+                            rows="4"
+                        ></textarea>
+                    </div>
+
+                    <button class="btn-primary" onclick="analyzeMood()">
+                        <span>🔍</span> Analyze My Mood
+                    </button>
+
+                    <div class="result-box" id="moodResult" style="display:none;">
+                        <div class="result-header">
+                            <span class="result-emoji" id="moodEmoji">😊</span>
+                            <div>
+                                <div class="result-label">Detected Mood</div>
+                                <div class="result-value" id="moodValue">Happy</div>
+                            </div>
+                            <div class="confidence-badge" id="moodConfidence">95%</div>
+                        </div>
+                        <div class="suggestions-list" id="moodSuggestions"></div>
+                    </div>
+                </div>
+
+                <!-- Right Column: Health Prediction -->
+                <div class="card">
+                    <div class="card-header">
+                        <div class="card-icon health-icon">🏥</div>
+                        <div>
+                            <h2 class="card-title">Health Risk Assessment</h2>
+                            <p class="card-subtitle">Enter your vital signs</p>
+                        </div>
+                    </div>
+
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label class="form-label">❤️ Heart Rate (bpm)</label>
+                            <input type="number" id="heartRate" class="form-input" placeholder="e.g. 75" min="30" max="200" value="75">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">🩸 SpO2 (%)</label>
+                            <input type="number" id="spo2" class="form-input" placeholder="e.g. 97" min="50" max="100" value="97">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">📊 Systolic BP (mmHg)</label>
+                            <input type="number" id="bpSystolic" class="form-input" placeholder="e.g. 120" min="60" max="250" value="120">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">📊 Diastolic BP (mmHg)</label>
+                            <input type="number" id="bpDiastolic" class="form-input" placeholder="e.g. 80" min="40" max="150" value="80">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">🌡️ Temperature (°C)</label>
+                            <input type="number" id="temperature" class="form-input" placeholder="e.g. 36.6" step="0.1" min="34" max="42" value="36.6">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">👤 Age</label>
+                            <input type="number" id="age" class="form-input" placeholder="e.g. 70" min="50" max="110" value="70">
+                        </div>
+                    </div>
+
+                    <div class="checkbox-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="hasDiabetes" class="checkbox-input">
+                            <span class="checkbox-text">Has Diabetes</span>
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="hasHypertension" class="checkbox-input">
+                            <span class="checkbox-text">Has Hypertension</span>
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="hasHeartDisease" class="checkbox-input">
+                            <span class="checkbox-text">Heart Disease</span>
+                        </label>
+                    </div>
+
+                    <div class="btn-group">
+                        <button class="btn-primary" onclick="analyzeHealth()">
+                            <span>🏥</span> Analyze Health
+                        </button>
+                        <button class="btn-secondary" onclick="monitorVitals()">
+                            <span>📡</span> Quick Monitor
+                        </button>
+                    </div>
+
+                    <div class="result-box" id="healthResult" style="display:none;">
+                        <div class="result-header">
+                            <div class="risk-indicator" id="riskIndicator">
+                                <span id="riskIcon">✅</span>
+                            </div>
+                            <div>
+                                <div class="result-label">Health Risk Level</div>
+                                <div class="result-value" id="healthRisk">Low Risk</div>
+                            </div>
+                            <div class="confidence-badge" id="healthConfidence">90%</div>
+                        </div>
+                        <div class="vitals-display" id="vitalsDisplay"></div>
+                        <div class="suggestions-list" id="healthSuggestions"></div>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Real-Time Monitoring Section -->
+            <div class="card monitor-card">
+                <div class="card-header">
+                    <div class="card-icon monitor-icon">📡</div>
+                    <div>
+                        <h2 class="card-title">Real-Time Vital Monitoring</h2>
+                        <p class="card-subtitle">Continuous health alert system</p>
+                    </div>
+                    <div class="monitor-controls">
+                        <button class="btn-monitor" id="monitorToggle" onclick="toggleMonitoring()">
+                            ▶ Start Monitoring
+                        </button>
+                    </div>
+                </div>
+
+                <div class="vitals-grid">
+                    <div class="vital-card" id="hrCard">
+                        <div class="vital-icon">❤️</div>
+                        <div class="vital-value" id="liveHR">--</div>
+                        <div class="vital-label">Heart Rate</div>
+                        <div class="vital-unit">bpm</div>
+                    </div>
+                    <div class="vital-card" id="spo2Card">
+                        <div class="vital-icon">🩸</div>
+                        <div class="vital-value" id="liveSpo2">--</div>
+                        <div class="vital-label">SpO2</div>
+                        <div class="vital-unit">%</div>
+                    </div>
+                    <div class="vital-card" id="bpCard">
+                        <div class="vital-icon">📊</div>
+                        <div class="vital-value" id="liveBP">--/--</div>
+                        <div class="vital-label">Blood Pressure</div>
+                        <div class="vital-unit">mmHg</div>
+                    </div>
+                    <div class="vital-card" id="tempCard">
+                        <div class="vital-icon">🌡️</div>
+                        <div class="vital-value" id="liveTemp">--</div>
+                        <div class="vital-label">Temperature</div>
+                        <div class="vital-unit">°C</div>
+                    </div>
+                </div>
+
+                <div class="monitor-log" id="monitorLog">
+                    <div class="log-entry log-info">System monitoring ready. Click "Start Monitoring" to begin.</div>
+                </div>
+            </div>
+
+        </main>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <p>ElderCare AI — Powered by Machine Learning | Always consult your doctor for medical advice</p>
+        </footer>
+
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loadingOverlay" style="display:none;">
+        <div class="loading-spinner"></div>
+        <div class="loading-text">Analyzing...</div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
