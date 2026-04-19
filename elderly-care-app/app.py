@@ -1,5 +1,4 @@
 import os
-import json
 import datetime
 import numpy as np
 import pandas as pd
@@ -15,213 +14,144 @@ warnings.filterwarnings('ignore')
 app = Flask(__name__)
 CORS(app)
 
-# ── In-Memory Alert History ────────────────────────────────────────────────────
-alert_history = []  # list of dicts: {timestamp, type, message, vitals}
+# ── Shared State ───────────────────────────────────────────────────────────────
+alert_history = []  # {timestamp, type, message, vitals, sms_sent}
 
-# ── Models (trained at startup) ───────────────────────────────────────────────
-mood_model = None
+latest_data = {
+    'mood': None, 'mood_emoji': '😐', 'mood_confidence': 0,
+    'heart_rate': None, 'spo2': None, 'blood_pressure': '--/--',
+    'temperature': None, 'risk_level': None, 'risk_confidence': 0,
+    'alerts': [], 'suggestions': [], 'last_updated': None,
+    'status': 'waiting',
+}
+
+# ── ML Models ──────────────────────────────────────────────────────────────────
+mood_model      = None
 mood_vectorizer = None
-health_model = None
-health_label_encoder = None
+health_model    = None
+health_le       = None
 
-# ── Twilio Setup ───────────────────────────────────────────────────────────────
+# ── Twilio ─────────────────────────────────────────────────────────────────────
 TWILIO_ENABLED = False
-twilio_client = None
+twilio_client  = None
 
 def init_twilio():
     global TWILIO_ENABLED, twilio_client
-    account_sid = os.environ.get('TWILIO_ACCOUNT_SID', '').strip()
-    auth_token  = os.environ.get('TWILIO_AUTH_TOKEN', '').strip()
-    if account_sid and auth_token:
+    sid   = os.environ.get('TWILIO_ACCOUNT_SID', '').strip()
+    token = os.environ.get('TWILIO_AUTH_TOKEN',  '').strip()
+    if sid and token:
         try:
             from twilio.rest import Client
-            twilio_client = Client(account_sid, auth_token)
+            twilio_client  = Client(sid, token)
             TWILIO_ENABLED = True
             print("Twilio SMS enabled.")
         except Exception as e:
             print(f"Twilio init failed: {e}")
     else:
-        print("Twilio credentials not set — SMS disabled.")
+        print("Twilio not configured — SMS disabled.")
 
-def send_sms(message):
-    if not TWILIO_ENABLED or twilio_client is None:
-        print(f"[SMS SKIPPED — Twilio not configured] {message}")
+def send_sms(body):
+    if not TWILIO_ENABLED or not twilio_client:
+        print(f"[SMS SKIPPED] {body}")
         return False, "Twilio not configured"
-    from_number  = os.environ.get('TWILIO_FROM_NUMBER', '').strip()
-    to_number    = os.environ.get('CAREGIVER_PHONE', '').strip()
-    if not from_number or not to_number:
-        return False, "Phone numbers not configured"
+    frm = os.environ.get('TWILIO_FROM_NUMBER', '').strip()
+    to  = os.environ.get('CAREGIVER_PHONE',    '').strip()
+    if not frm or not to:
+        return False, "Phone numbers missing"
     try:
-        msg = twilio_client.messages.create(
-            body=message, from_=from_number, to=to_number
-        )
-        print(f"SMS sent: {msg.sid}")
-        return True, msg.sid
+        m = twilio_client.messages.create(body=body, from_=frm, to=to)
+        print(f"SMS sent: {m.sid}")
+        return True, m.sid
     except Exception as e:
         print(f"SMS failed: {e}")
         return False, str(e)
 
 # ── Model Training ─────────────────────────────────────────────────────────────
-
 def train_mood_model():
     global mood_model, mood_vectorizer
-    data_path = os.path.join(os.path.dirname(__file__), 'data', 'mood_data.csv')
-    df = pd.read_csv(data_path)
-    X = df['text'].values
-    y = df['mood'].values
+    path = os.path.join(os.path.dirname(__file__), 'data', 'mood_data.csv')
+    df   = pd.read_csv(path)
     mood_vectorizer = TfidfVectorizer(max_features=500, stop_words='english', ngram_range=(1, 2))
-    X_tfidf = mood_vectorizer.fit_transform(X)
+    X = mood_vectorizer.fit_transform(df['text'].values)
     mood_model = LogisticRegression(max_iter=1000, C=1.0, random_state=42)
-    mood_model.fit(X_tfidf, y)
+    mood_model.fit(X, df['mood'].values)
     print("Mood model trained.")
 
 def train_health_model():
-    global health_model, health_label_encoder
-    data_path = os.path.join(os.path.dirname(__file__), 'data', 'health_data.csv')
-    df = pd.read_csv(data_path)
-    feature_cols = ['age', 'heart_rate', 'spo2', 'blood_pressure_systolic',
-                    'blood_pressure_diastolic', 'temperature', 'has_diabetes',
-                    'has_hypertension', 'has_heart_disease']
-    X = df[feature_cols].values
-    y = df['risk_level'].values
-    health_label_encoder = LabelEncoder()
-    y_encoded = health_label_encoder.fit_transform(y)
+    global health_model, health_le
+    path = os.path.join(os.path.dirname(__file__), 'data', 'health_data.csv')
+    df   = pd.read_csv(path)
+    cols = ['age','heart_rate','spo2','blood_pressure_systolic',
+            'blood_pressure_diastolic','temperature',
+            'has_diabetes','has_hypertension','has_heart_disease']
+    health_le    = LabelEncoder()
+    y_enc        = health_le.fit_transform(df['risk_level'].values)
     health_model = RandomForestClassifier(n_estimators=100, random_state=42, max_depth=5)
-    health_model.fit(X, y_encoded)
+    health_model.fit(df[cols].values, y_enc)
     print("Health model trained.")
 
-# ── Smart Suggestion Engine ────────────────────────────────────────────────────
-
+# ── Suggestion Engine ──────────────────────────────────────────────────────────
 def get_smart_suggestions(mood, risk_level, heart_rate, spo2):
-    """Combined mood + health suggestion engine."""
-    suggestions = []
-    actions = []
+    suggestions, actions = [], []
 
-    # Mood-based suggestions
     mood_map = {
-        'happy': {
-            'suggestions': [
-                "Great to see you in good spirits! Stay active and share your joy.",
-                "This is a perfect time for a gentle 20-minute walk outside.",
-                "Consider calling a loved one to share your positive mood.",
-            ],
-            'activity': 'social',
-        },
-        'sad': {
-            'suggestions': [
-                "It is okay to feel sad — please talk to someone you trust.",
-                "Listening to calming music may help lift your spirits.",
-                "Consider calling a family member or friend for company.",
-                "If sadness persists for more than 2 days, please see your doctor.",
-            ],
-            'activity': 'music',
-        },
-        'low': {
-            'suggestions': [
-                "Your energy seems low — a short 10-minute walk may help.",
-                "Drink a glass of water and have a light, nutritious snack.",
-                "Gentle stretching or deep breathing can improve energy levels.",
-            ],
-            'activity': 'walking',
-        },
-        'anxious': {
-            'suggestions': [
-                "Try box breathing: inhale 4 counts, hold 4, exhale 4, hold 4.",
-                "Ground yourself: name 5 things you can see, 4 you can touch.",
-                "Speak with your caregiver or doctor if anxiety is frequent.",
-                "Gentle yoga or a quiet walk can reduce anxiety.",
-            ],
-            'activity': 'breathing',
-        },
-        'neutral': [
-            "You seem balanced. Maintain your healthy routine today.",
-            "A gentle 30-minute walk is always a good choice.",
-            "Stay hydrated with at least 8 glasses of water today.",
-        ],
-        'angry': [
-            "Take 5 slow, deep breaths before responding to any stressor.",
-            "Step away from frustrating situations for a short break.",
-            "A brief walk can help release tension safely.",
-        ],
-        'confused': [
-            "Take things one step at a time — no need to rush.",
-            "Write down your thoughts to organize them clearly.",
-            "Ask a caregiver or family member for help if needed.",
-        ],
+        'happy':   {'s': ["Great spirits! Keep that energy going with a short walk.",
+                          "Call a loved one and share your positive mood today.",
+                          "This is a great time for light stretching or a hobby."],
+                    'a': ('📞', 'Call a loved one', 'green')},
+        'sad':     {'s': ["It is okay to feel sad — please talk to someone you trust.",
+                          "Listening to soft, calming music may help lift your spirits.",
+                          "If sadness persists over 2 days, please see your doctor."],
+                    'a': ('🎵', 'Play calming music', 'orange')},
+        'low':     {'s': ["Energy seems low — a 10-minute walk may help you feel better.",
+                          "Drink a glass of water and have a light, nutritious snack.",
+                          "Gentle stretching or deep breathing improves energy levels."],
+                    'a': ('🚶', 'Take a gentle walk', 'green')},
+        'anxious': {'s': ["Try box breathing: inhale 4 counts, hold 4, exhale 4, hold 4.",
+                          "Ground yourself: name 5 things you see, 4 you can touch.",
+                          "Gentle yoga or a quiet walk can ease anxiety."],
+                    'a': ('🧘', 'Breathing exercise', 'orange')},
+        'neutral': {'s': ["You seem balanced — keep your healthy routine going today.",
+                          "A gentle 30-minute walk is always a good idea.",
+                          "Stay hydrated with at least 8 glasses of water."], 'a': None},
+        'angry':   {'s': ["Take 5 slow deep breaths before responding to any stressor.",
+                          "Step away briefly from frustrating situations.",
+                          "A short walk can help release tension safely."], 'a': None},
+        'confused':{'s': ["Take things one step at a time — no need to rush.",
+                          "Write your thoughts down to organize them.",
+                          "Ask a caregiver or family member for help if needed."], 'a': None},
     }
 
-    mood_data = mood_map.get(mood, {})
-    if isinstance(mood_data, dict):
-        suggestions.extend(mood_data.get('suggestions', []))
-        act = mood_data.get('activity')
-        if act == 'music':
-            actions.append({'icon': '🎵', 'label': 'Play calming music', 'type': 'orange'})
-        elif act == 'walking':
-            actions.append({'icon': '🚶', 'label': 'Start a gentle walk', 'type': 'green'})
-        elif act == 'social':
-            actions.append({'icon': '📞', 'label': 'Call a loved one', 'type': 'green'})
-        elif act == 'breathing':
-            actions.append({'icon': '🧘', 'label': 'Try breathing exercise', 'type': 'orange'})
-    else:
-        suggestions.extend(mood_data)
+    md = mood_map.get(mood, mood_map['neutral'])
+    suggestions.extend(md['s'])
+    if md['a']:
+        suggestions.append(f"Suggested activity: {md['a'][1]}")
+        actions.append({'icon': md['a'][0], 'label': md['a'][1], 'type': md['a'][2]})
 
-    # Health-based additions
     if risk_level == 'high':
-        suggestions.insert(0, "URGENT: Your health risk is HIGH. Contact your caregiver or doctor immediately.")
+        suggestions.insert(0, "URGENT: Health risk is HIGH — contact your caregiver or doctor now.")
         actions.append({'icon': '🚨', 'label': 'Alert caregiver', 'type': 'red'})
     elif risk_level == 'medium':
-        suggestions.append("Monitor your vitals every few hours and rest adequately.")
+        suggestions.append("Monitor your vitals every few hours and rest well.")
         actions.append({'icon': '⚠️', 'label': 'Monitor closely', 'type': 'orange'})
 
-    # Vitals-based additions
     if heart_rate > 100:
-        suggestions.append("Your heart rate is elevated — sit and rest, avoid exertion.")
+        suggestions.append("Heart rate elevated — sit, rest, and avoid exertion.")
     if spo2 < 94:
-        suggestions.append("Your oxygen level is low — sit upright, breathe slowly and deeply.")
+        suggestions.append("Oxygen low — sit upright and breathe slowly and deeply.")
 
-    # Cross-feature: sad + high risk → alert caregiver suggestion
     if mood in ('sad', 'anxious', 'low') and risk_level in ('medium', 'high'):
         suggestions.append("Your mood and health both need attention — please contact your caregiver today.")
         actions.append({'icon': '📋', 'label': 'Contact caregiver', 'type': 'red'})
 
     return suggestions[:5], actions
 
-def get_mood_suggestions(mood):
-    s, _ = get_smart_suggestions(mood, 'low', 75, 97)
-    return s
-
-def get_health_suggestions(risk_level):
-    base = {
-        'low': [
-            "Your health indicators look good. Keep maintaining a healthy lifestyle.",
-            "Continue regular light exercise like walking for 30 minutes daily.",
-            "Stay hydrated with at least 8 glasses of water per day.",
-            "Maintain regular doctor check-ups every 6 months.",
-        ],
-        'medium': [
-            "Your health needs attention. Please monitor your vitals regularly.",
-            "Consult your doctor about your current readings.",
-            "Maintain a low-sodium, heart-healthy diet.",
-            "Avoid strenuous activities and prioritize rest.",
-        ],
-        'high': [
-            "URGENT: Your health indicators suggest elevated risk. Seek medical attention.",
-            "Contact your doctor or emergency services immediately if you feel unwell.",
-            "Avoid physical exertion until you consult a healthcare provider.",
-            "Ensure someone is with you or nearby for support.",
-        ],
-    }
-    return base.get(risk_level, ["Please consult your healthcare provider."])
-
-# ── Alert History Helper ───────────────────────────────────────────────────────
-
-def log_alert(alert_type, message, vitals=None, sms_sent=False):
+# ── Alert Logging ──────────────────────────────────────────────────────────────
+def log_alert(atype, message, vitals=None, sms_sent=False):
     alert_history.append({
         'timestamp': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-        'type': alert_type,
-        'message': message,
-        'vitals': vitals or {},
-        'sms_sent': sms_sent,
+        'type': atype, 'message': message,
+        'vitals': vitals or {}, 'sms_sent': sms_sent,
     })
     if len(alert_history) > 100:
         alert_history.pop(0)
@@ -232,32 +162,39 @@ def log_alert(alert_type, message, vitals=None, sms_sent=False):
 def index():
     return render_template('index.html')
 
+@app.route('/patient')
+def patient():
+    return render_template('patient.html')
+
+@app.route('/guardian')
+def guardian():
+    return render_template('guardian.html')
+
+@app.route('/get_data')
+def get_data():
+    return jsonify(latest_data)
+
 @app.route('/predict_mood', methods=['POST'])
 def predict_mood():
     try:
         data = request.get_json()
         text = data.get('text', '').strip()
         if not text:
-            return jsonify({'error': 'Please provide text input'}), 400
-        if mood_model is None:
-            return jsonify({'error': 'Mood model not loaded'}), 500
+            return jsonify({'error': 'No text provided'}), 400
+        vec  = mood_vectorizer.transform([text])
+        mood = mood_model.predict(vec)[0]
+        conf = float(max(mood_model.predict_proba(vec)[0])) * 100
+        emojis = {'happy':'😊','sad':'😢','anxious':'😰','neutral':'😐',
+                  'angry':'😠','confused':'😕','low':'😔'}
+        suggs, _ = get_smart_suggestions(mood, 'low', 75, 97)
 
-        text_tfidf = mood_vectorizer.transform([text])
-        mood = mood_model.predict(text_tfidf)[0]
-        confidence = float(max(mood_model.predict_proba(text_tfidf)[0])) * 100
-        suggestions = get_mood_suggestions(mood)
+        latest_data['mood']            = mood
+        latest_data['mood_emoji']      = emojis.get(mood, '😐')
+        latest_data['mood_confidence'] = round(conf, 1)
+        latest_data['last_updated']    = datetime.datetime.now().strftime('%H:%M:%S')
 
-        mood_emojis = {
-            'happy': '😊', 'sad': '😢', 'anxious': '😰',
-            'neutral': '😐', 'angry': '😠', 'confused': '😕', 'low': '😔',
-        }
-
-        return jsonify({
-            'mood': mood,
-            'confidence': round(confidence, 1),
-            'emoji': mood_emojis.get(mood, '😐'),
-            'suggestions': suggestions,
-        })
+        return jsonify({'mood': mood, 'confidence': round(conf, 1),
+                        'emoji': emojis.get(mood, '😐'), 'suggestions': suggs})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -265,89 +202,78 @@ def predict_mood():
 def predict_health():
     try:
         data = request.get_json()
-        for field in ['age', 'heart_rate', 'spo2']:
-            if field not in data:
-                return jsonify({'error': f'Missing field: {field}'}), 400
+        age   = float(data.get('age', 70))
+        hr    = float(data.get('heart_rate', 75))
+        spo2  = float(data.get('spo2', 97))
+        bps   = float(data.get('blood_pressure_systolic', 120))
+        bpd   = float(data.get('blood_pressure_diastolic', 80))
+        temp  = float(data.get('temperature', 36.6))
+        diab  = int(data.get('has_diabetes', 0))
+        htn   = int(data.get('has_hypertension', 0))
+        hd    = int(data.get('has_heart_disease', 0))
+        mood  = data.get('mood', 'neutral')
 
-        age           = float(data.get('age', 70))
-        heart_rate    = float(data.get('heart_rate', 75))
-        spo2          = float(data.get('spo2', 97))
-        bp_sys        = float(data.get('blood_pressure_systolic', 120))
-        bp_dia        = float(data.get('blood_pressure_diastolic', 80))
-        temperature   = float(data.get('temperature', 36.6))
-        has_diabetes  = int(data.get('has_diabetes', 0))
-        has_htn       = int(data.get('has_hypertension', 0))
-        has_hd        = int(data.get('has_heart_disease', 0))
-        mood          = data.get('mood', 'neutral')
+        alerts, emergency, sms_results = [], False, []
 
-        alerts = []
-        emergency = False
-        sms_results = []
-
-        # Rule-based alerts
-        if heart_rate > 120:
-            msg = f'EMERGENCY: Heart rate critically high ({heart_rate} bpm). Seek immediate help!'
-            alerts.append({'type': 'emergency', 'message': msg, 'severity': 'critical'})
+        # Rule-based checks + SMS
+        if hr > 120:
+            msg = f'EMERGENCY: Heart rate critically high ({hr} bpm)!'
+            alerts.append({'type':'emergency','message':msg,'severity':'critical'})
             emergency = True
             ok, sid = send_sms(
-                f"ElderCare EMERGENCY ALERT!\nHeart Rate: {heart_rate} bpm (CRITICAL)\nSpO2: {spo2}%\nAction: Call patient immediately!"
-            )
-            sms_results.append({'sent': ok, 'detail': sid})
-            log_alert('emergency', msg, {'heart_rate': heart_rate, 'spo2': spo2}, sms_sent=ok)
-        elif heart_rate > 100:
-            msg = f'WARNING: Heart rate elevated ({heart_rate} bpm). Rest and monitor.'
-            alerts.append({'type': 'warning', 'message': msg, 'severity': 'high'})
-            log_alert('warning', msg, {'heart_rate': heart_rate, 'spo2': spo2})
+                f"Emergency Alert!\nHeart Rate: {hr} bpm (CRITICAL)\nSpO2: {spo2}%\nImmediate attention required.")
+            sms_results.append({'sent':ok,'detail':sid})
+            log_alert('emergency', msg, {'heart_rate':hr,'spo2':spo2}, sms_sent=ok)
+        elif hr > 100:
+            msg = f'WARNING: Heart rate elevated ({hr} bpm). Please rest.'
+            alerts.append({'type':'warning','message':msg,'severity':'high'})
+            log_alert('warning', msg, {'heart_rate':hr,'spo2':spo2})
 
         if spo2 < 90:
-            msg = f'EMERGENCY: Blood oxygen critically low (SpO2: {spo2}%). Call emergency NOW!'
-            alerts.append({'type': 'emergency', 'message': msg, 'severity': 'critical'})
+            msg = f'EMERGENCY: Blood oxygen critically low (SpO2: {spo2}%)!'
+            alerts.append({'type':'emergency','message':msg,'severity':'critical'})
             emergency = True
             ok, sid = send_sms(
-                f"ElderCare EMERGENCY ALERT!\nSpO2: {spo2}% (CRITICALLY LOW)\nHeart Rate: {heart_rate} bpm\nAction: Call emergency services immediately!"
-            )
-            sms_results.append({'sent': ok, 'detail': sid})
-            log_alert('emergency', msg, {'heart_rate': heart_rate, 'spo2': spo2}, sms_sent=ok)
+                f"Emergency Alert!\nSpO2: {spo2}% (CRITICALLY LOW)\nHeart Rate: {hr} bpm\nImmediate attention required.")
+            sms_results.append({'sent':ok,'detail':sid})
+            log_alert('emergency', msg, {'heart_rate':hr,'spo2':spo2}, sms_sent=ok)
         elif spo2 < 94:
-            msg = f'WARNING: Blood oxygen below normal (SpO2: {spo2}%). Seek medical advice.'
-            alerts.append({'type': 'warning', 'message': msg, 'severity': 'high'})
-            log_alert('warning', msg, {'heart_rate': heart_rate, 'spo2': spo2})
+            msg = f'WARNING: Blood oxygen low (SpO2: {spo2}%). Seek advice.'
+            alerts.append({'type':'warning','message':msg,'severity':'high'})
+            log_alert('warning', msg, {'heart_rate':hr,'spo2':spo2})
 
         # ML prediction
-        if health_model is None:
-            return jsonify({'error': 'Health model not loaded'}), 500
-        features = np.array([[age, heart_rate, spo2, bp_sys, bp_dia, temperature,
-                               has_diabetes, has_htn, has_hd]])
-        risk_level = health_label_encoder.inverse_transform(health_model.predict(features))[0]
-        confidence = float(max(health_model.predict_proba(features)[0])) * 100
+        feats = np.array([[age, hr, spo2, bps, bpd, temp, diab, htn, hd]])
+        risk  = health_le.inverse_transform(health_model.predict(feats))[0]
+        conf  = float(max(health_model.predict_proba(feats)[0])) * 100
+        suggs, actions = get_smart_suggestions(mood, risk, hr, spo2)
 
-        # Smart suggestions combining mood + health
-        suggestions, actions = get_smart_suggestions(mood, risk_level, heart_rate, spo2)
-
-        # High-risk SMS (if not already sent for vitals)
-        if risk_level == 'high' and not emergency:
+        if risk == 'high' and not emergency:
             ok, sid = send_sms(
-                f"ElderCare Health Alert!\nRisk Level: HIGH\nHeart Rate: {heart_rate} bpm | SpO2: {spo2}%\nPlease check on your patient."
-            )
-            sms_results.append({'sent': ok, 'detail': sid})
-            log_alert('high_risk', f'High risk detected — ML model prediction', {'heart_rate': heart_rate, 'spo2': spo2, 'risk': risk_level}, sms_sent=ok)
+                f"Emergency Alert!\nHeart Rate: {hr} bpm\nSpO2: {spo2}%\nImmediate attention required.")
+            sms_results.append({'sent':ok,'detail':sid})
+            log_alert('high_risk','High risk — ML prediction',
+                      {'heart_rate':hr,'spo2':spo2,'risk':risk}, sms_sent=ok)
+
+        # Update latest_data for Guardian Portal
+        latest_data.update({
+            'heart_rate': hr, 'spo2': spo2,
+            'blood_pressure': f'{int(bps)}/{int(bpd)}',
+            'temperature': temp, 'risk_level': risk,
+            'risk_confidence': round(conf,1), 'alerts': alerts,
+            'suggestions': suggs,
+            'last_updated': datetime.datetime.now().strftime('%H:%M:%S'),
+            'status': 'emergency' if emergency else ('warning' if alerts else 'normal'),
+        })
 
         return jsonify({
-            'risk_level': risk_level,
-            'confidence': round(confidence, 1),
-            'color': {'low': 'green', 'medium': 'orange', 'high': 'red'}.get(risk_level, 'orange'),
-            'alerts': alerts,
-            'emergency': emergency,
-            'suggestions': suggestions,
-            'actions': actions,
-            'sms': sms_results,
-            'sms_enabled': TWILIO_ENABLED,
-            'vitals': {
-                'heart_rate': heart_rate,
-                'spo2': spo2,
-                'blood_pressure': f'{int(bp_sys)}/{int(bp_dia)}',
-                'temperature': temperature,
-            },
+            'risk_level': risk, 'confidence': round(conf,1),
+            'color': {'low':'green','medium':'orange','high':'red'}.get(risk,'orange'),
+            'alerts': alerts, 'emergency': emergency,
+            'suggestions': suggs, 'actions': actions,
+            'sms': sms_results, 'sms_enabled': TWILIO_ENABLED,
+            'vitals': {'heart_rate':hr,'spo2':spo2,
+                       'blood_pressure':f'{int(bps)}/{int(bpd)}','temperature':temp},
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -356,100 +282,75 @@ def predict_health():
 def monitor_vitals():
     try:
         data = request.get_json()
-        heart_rate = float(data.get('heart_rate', 75))
+        hr   = float(data.get('heart_rate', 75))
         spo2 = float(data.get('spo2', 97))
+        alerts, status, sms_sent = [], 'normal', False
 
-        alerts = []
-        status = 'normal'
-        sms_sent = False
-
-        if heart_rate > 120:
-            msg = f'EMERGENCY ALERT! Heart rate is {heart_rate} bpm — dangerously high!'
-            alerts.append({'type': 'emergency', 'message': msg, 'severity': 'critical', 'color': 'red'})
+        if hr > 120:
+            msg = f'EMERGENCY: Heart rate {hr} bpm — dangerously high!'
+            alerts.append({'type':'emergency','message':msg,'severity':'critical','color':'red'})
             status = 'emergency'
-            ok, _ = send_sms(f"ElderCare EMERGENCY!\nHeart Rate: {heart_rate} bpm (CRITICAL)\nSpO2: {spo2}%\nPlease check immediately!")
+            ok, _ = send_sms(f"Emergency Alert!\nHeart Rate: {hr} bpm\nSpO2: {spo2}%\nImmediate attention required.")
             sms_sent = ok
-            log_alert('emergency', msg, {'heart_rate': heart_rate, 'spo2': spo2}, sms_sent=ok)
-        elif heart_rate > 100:
-            msg = f'CAUTION: Heart rate elevated at {heart_rate} bpm. Please rest.'
-            alerts.append({'type': 'warning', 'message': msg, 'severity': 'high', 'color': 'orange'})
+            log_alert('emergency', msg, {'heart_rate':hr,'spo2':spo2}, sms_sent=ok)
+        elif hr > 100:
+            msg = f'CAUTION: Heart rate elevated at {hr} bpm.'
+            alerts.append({'type':'warning','message':msg,'severity':'high','color':'orange'})
             status = 'warning'
-            log_alert('warning', msg, {'heart_rate': heart_rate, 'spo2': spo2})
-        elif heart_rate < 50:
-            msg = f'CAUTION: Heart rate unusually low at {heart_rate} bpm. Consult a doctor.'
-            alerts.append({'type': 'warning', 'message': msg, 'severity': 'high', 'color': 'orange'})
+            log_alert('warning', msg, {'heart_rate':hr,'spo2':spo2})
+        elif hr < 50:
+            msg = f'CAUTION: Heart rate unusually low at {hr} bpm.'
+            alerts.append({'type':'warning','message':msg,'severity':'high','color':'orange'})
             status = 'warning'
-            log_alert('warning', msg, {'heart_rate': heart_rate, 'spo2': spo2})
+            log_alert('warning', msg, {'heart_rate':hr,'spo2':spo2})
 
         if spo2 < 90:
-            msg = f'EMERGENCY ALERT! Blood oxygen critically low at {spo2}%!'
-            alerts.append({'type': 'emergency', 'message': msg, 'severity': 'critical', 'color': 'red'})
+            msg = f'EMERGENCY: Blood oxygen critically low at {spo2}%!'
+            alerts.append({'type':'emergency','message':msg,'severity':'critical','color':'red'})
             status = 'emergency'
-            ok, _ = send_sms(f"ElderCare EMERGENCY!\nSpO2: {spo2}% (CRITICALLY LOW)\nHeart Rate: {heart_rate} bpm\nCall emergency services now!")
+            ok, _ = send_sms(f"Emergency Alert!\nSpO2: {spo2}%\nHeart Rate: {hr} bpm\nImmediate attention required.")
             sms_sent = ok
-            log_alert('emergency', msg, {'heart_rate': heart_rate, 'spo2': spo2}, sms_sent=ok)
+            log_alert('emergency', msg, {'heart_rate':hr,'spo2':spo2}, sms_sent=ok)
         elif spo2 < 94:
-            msg = f'WARNING: Blood oxygen low at {spo2}%. Seek medical attention.'
-            alerts.append({'type': 'warning', 'message': msg, 'severity': 'high', 'color': 'orange'})
+            msg = f'WARNING: Blood oxygen low at {spo2}%.'
+            alerts.append({'type':'warning','message':msg,'severity':'high','color':'orange'})
             if status != 'emergency':
                 status = 'warning'
-            log_alert('warning', msg, {'heart_rate': heart_rate, 'spo2': spo2})
+            log_alert('warning', msg, {'heart_rate':hr,'spo2':spo2})
 
         if not alerts:
-            alerts.append({'type': 'normal', 'message': f'Vitals normal — HR: {int(heart_rate)} bpm | SpO2: {spo2}%', 'severity': 'low', 'color': 'green'})
+            alerts.append({'type':'normal','message':f'Vitals normal — HR: {int(hr)} bpm | SpO2: {spo2}%','severity':'low','color':'green'})
 
-        return jsonify({
-            'status': status,
-            'alerts': alerts,
-            'heart_rate': heart_rate,
-            'spo2': spo2,
-            'sms_sent': sms_sent,
-            'sms_enabled': TWILIO_ENABLED,
+        latest_data.update({
+            'heart_rate':hr,'spo2':spo2,
+            'last_updated':datetime.datetime.now().strftime('%H:%M:%S'),
+            'alerts':alerts,'status':status,
         })
+
+        return jsonify({'status':status,'alerts':alerts,'heart_rate':hr,'spo2':spo2,
+                        'sms_sent':sms_sent,'sms_enabled':TWILIO_ENABLED})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-@app.route('/get_suggestions', methods=['POST'])
-def get_suggestions():
-    """Smart suggestion engine endpoint."""
-    try:
-        data = request.get_json()
-        mood       = data.get('mood', 'neutral')
-        risk_level = data.get('risk_level', 'low')
-        heart_rate = float(data.get('heart_rate', 75))
-        spo2       = float(data.get('spo2', 97))
-        suggestions, actions = get_smart_suggestions(mood, risk_level, heart_rate, spo2)
-        return jsonify({'suggestions': suggestions, 'actions': actions})
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-
-@app.route('/alert_history', methods=['GET'])
+@app.route('/alert_history')
 def get_alert_history():
-    return jsonify({
-        'alerts': list(reversed(alert_history)),
-        'count': len(alert_history),
-        'sms_enabled': TWILIO_ENABLED,
-    })
+    return jsonify({'alerts':list(reversed(alert_history)),
+                    'count':len(alert_history),'sms_enabled':TWILIO_ENABLED})
 
 @app.route('/clear_history', methods=['POST'])
 def clear_history():
     alert_history.clear()
     return jsonify({'success': True})
 
-@app.route('/sms_status', methods=['GET'])
+@app.route('/sms_status')
 def sms_status():
-    return jsonify({
-        'enabled': TWILIO_ENABLED,
-        'caregiver': bool(os.environ.get('CAREGIVER_PHONE')),
-        'from_number': bool(os.environ.get('TWILIO_FROM_NUMBER')),
-    })
+    return jsonify({'enabled':TWILIO_ENABLED,
+                    'caregiver':bool(os.environ.get('CAREGIVER_PHONE')),
+                    'from_number':bool(os.environ.get('TWILIO_FROM_NUMBER'))})
 
 if __name__ == '__main__':
-    print("Training mood model...")
     train_mood_model()
-    print("Training health model...")
     train_health_model()
-    print("Initialising Twilio...")
     init_twilio()
     port = int(os.environ.get('PORT', 5000))
     print(f"Starting ElderCare AI on port {port}...")

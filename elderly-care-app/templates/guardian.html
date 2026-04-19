@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ElderCare AI — Guardian Portal</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+<div class="app-wrapper">
+
+    <!-- Header -->
+    <header class="header guardian-header">
+        <div class="header-content">
+            <a href="/" class="back-link">← Home</a>
+            <div class="header-icon">👨‍⚕️</div>
+            <div>
+                <h1 class="header-title">Guardian Portal</h1>
+                <p class="header-subtitle">Live Patient Monitoring Dashboard</p>
+            </div>
+        </div>
+        <div class="header-right">
+            <div class="refresh-badge" id="refreshBadge">
+                <span class="refresh-dot"></span>
+                <span id="refreshLabel">Refreshing every 3s</span>
+            </div>
+            <div class="status-bar">
+                <div class="status-dot" id="gStatusDot"></div>
+                <span id="gStatusText">Connecting...</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Emergency Banner -->
+    <div class="guardian-emergency" id="guardianEmergency" style="display:none;">
+        <span class="emergency-icon">🚨</span>
+        <span id="emergencyMsg">EMERGENCY DETECTED</span>
+    </div>
+
+    <main class="main-content">
+
+        <!-- Last Updated -->
+        <div class="last-updated-bar">
+            <span>📡 Last data received: <strong id="lastUpdated">Waiting for patient data...</strong></span>
+            <span id="patientStatus" class="patient-status-badge waiting">⏳ Waiting</span>
+        </div>
+
+        <!-- Vitals Dashboard -->
+        <div class="section-title">📊 Patient Vitals</div>
+        <div class="guardian-vitals-grid">
+            <div class="gvital-card" id="g-hrCard">
+                <div class="gvital-label">❤️ Heart Rate</div>
+                <div class="gvital-value" id="g-hr">--</div>
+                <div class="gvital-unit">bpm</div>
+                <div class="gvital-status" id="g-hrStatus">--</div>
+            </div>
+            <div class="gvital-card" id="g-spo2Card">
+                <div class="gvital-label">🩸 SpO2</div>
+                <div class="gvital-value" id="g-spo2">--</div>
+                <div class="gvital-unit">%</div>
+                <div class="gvital-status" id="g-spo2Status">--</div>
+            </div>
+            <div class="gvital-card" id="g-bpCard">
+                <div class="gvital-label">📊 Blood Pressure</div>
+                <div class="gvital-value" id="g-bp">--/--</div>
+                <div class="gvital-unit">mmHg</div>
+                <div class="gvital-status" id="g-bpStatus">--</div>
+            </div>
+            <div class="gvital-card" id="g-tempCard">
+                <div class="gvital-label">🌡️ Temperature</div>
+                <div class="gvital-value" id="g-temp">--</div>
+                <div class="gvital-unit">°C</div>
+                <div class="gvital-status" id="g-tempStatus">--</div>
+            </div>
+        </div>
+
+        <div class="guardian-two-col">
+
+            <!-- Mood + Risk Summary -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-icon mood-icon">😊</div>
+                    <div>
+                        <h2 class="card-title">Mood & Risk</h2>
+                        <p class="card-subtitle">Latest AI assessment</p>
+                    </div>
+                </div>
+                <div class="mood-risk-grid">
+                    <div class="mr-box mood-box">
+                        <div class="mr-emoji" id="g-moodEmoji">—</div>
+                        <div class="mr-label">Current Mood</div>
+                        <div class="mr-value" id="g-mood">Waiting...</div>
+                        <div class="mr-conf" id="g-moodConf"></div>
+                    </div>
+                    <div class="mr-box risk-box">
+                        <div class="mr-emoji" id="g-riskIcon">—</div>
+                        <div class="mr-label">Health Risk</div>
+                        <div class="mr-value" id="g-risk">Waiting...</div>
+                        <div class="mr-conf" id="g-riskConf"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Active Alerts -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-icon" style="background:#ffebee;">🚨</div>
+                    <div>
+                        <h2 class="card-title">Active Alerts</h2>
+                        <p class="card-subtitle">Current warnings & emergencies</p>
+                    </div>
+                </div>
+                <div id="g-alertsList" class="g-alerts-list">
+                    <div class="no-alerts">No active alerts — all clear</div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Suggestions -->
+        <div class="card">
+            <div class="card-header">
+                <div class="card-icon" style="background:#e8f5e9;">💡</div>
+                <div>
+                    <h2 class="card-title">AI Suggestions</h2>
+                    <p class="card-subtitle">Recommended actions for the patient</p>
+                </div>
+            </div>
+            <div id="g-suggestions" class="suggestions-list">
+                <div class="no-alerts">Waiting for patient data...</div>
+            </div>
+        </div>
+
+        <!-- Alert History -->
+        <div class="card">
+            <div class="card-header">
+                <div class="card-icon" style="background:#f3e5f5;">📋</div>
+                <div>
+                    <h2 class="card-title">Alert History Log</h2>
+                    <p class="card-subtitle">All recorded alerts and SMS notifications</p>
+                </div>
+                <div style="margin-left:auto;display:flex;gap:10px;">
+                    <button class="btn-monitor" onclick="loadHistory()">🔄 Refresh</button>
+                    <button class="btn-monitor" style="background:linear-gradient(135deg,#d32f2f,#b71c1c);" onclick="clearHistory()">🗑 Clear</button>
+                </div>
+            </div>
+            <div class="stats-row">
+                <div class="stat-card stat-total">    <div class="stat-value" id="hTotal">0</div>     <div class="stat-label">Total</div></div>
+                <div class="stat-card stat-emergency"><div class="stat-value" id="hEmergency">0</div>  <div class="stat-label">Emergencies</div></div>
+                <div class="stat-card stat-warning">  <div class="stat-value" id="hWarning">0</div>   <div class="stat-label">Warnings</div></div>
+                <div class="stat-card stat-sms">      <div class="stat-value" id="hSms">0</div>       <div class="stat-label">SMS Sent</div></div>
+            </div>
+            <div id="g-historyList" class="alert-history-list">
+                <div class="no-alerts">No history yet.</div>
+            </div>
+        </div>
+
+    </main>
+
+    <footer class="footer">
+        <p>ElderCare AI Guardian Portal — Auto-refreshing every 3 seconds | For medical emergencies call 911</p>
+    </footer>
+</div>
+
+<script src="/static/guardian.js"></script>
+</body>
+</html>

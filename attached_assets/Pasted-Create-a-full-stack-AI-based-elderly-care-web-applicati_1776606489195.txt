@@ -1,0 +1,192 @@
+Create a full-stack AI-based elderly care web application using Python (Flask) for backend and HTML, CSS, JavaScript for frontend. The system must include two portals: Patient Portal and Guardian Portal, and should be fully functional and production-like.
+
+---
+
+## 🔹 CORE FEATURES
+
+1. Mood Detection (Machine Learning):
+
+* Use TF-IDF + Logistic Regression
+* Train using CSV dataset (data/mood_data.csv)
+* Create API endpoint `/predict_mood`
+* Output: happy, sad, low, neutral
+
+2. Health Prediction (Machine Learning):
+
+* Use Decision Tree or Random Forest
+* Train using CSV dataset (data/health_data.csv)
+* Create API endpoint `/predict_health`
+* Output: low, medium, high risk
+
+3. Real-Time Monitoring (Rule-Based):
+
+* If heart_rate > 120 → show alert
+* If spo2 < 90 → emergency alert
+* Combine ML + rule-based logic
+
+---
+
+## 🔹 PATIENT PORTAL
+
+* Voice input using SpeechRecognition
+
+* Text input field
+
+* Health input fields:
+
+  * Heart rate
+  * SpO2
+
+* Buttons:
+
+  * Speak
+  * Analyze
+
+* Display:
+
+  * Mood result
+  * Health risk
+  * Alerts (color-coded)
+  * Smart suggestions:
+
+    * sad → music
+    * low → rest
+    * inactive → walk
+
+* Voice response using SpeechSynthesis
+
+---
+
+## 🔹 GUARDIAN PORTAL
+
+* Dashboard view showing:
+
+  * Latest mood
+  * Heart rate
+  * SpO2
+  * Health risk
+
+* Auto-refresh every 3 seconds using fetch()
+
+* Highlight alerts clearly (red for danger)
+
+---
+
+## 🔹 SMS ALERT SYSTEM (IMPORTANT)
+
+* Integrate Twilio API
+
+* Use environment variables:
+
+  * TWILIO_ACCOUNT_SID
+  * TWILIO_AUTH_TOKEN
+  * TWILIO_FROM_NUMBER
+  * CAREGIVER_PHONE
+
+* Send SMS when:
+
+  * heart rate is high
+  * spo2 is low
+
+* SMS message format:
+  "Emergency Alert!
+  Heart Rate: X
+  SpO2: Y
+  Immediate attention required."
+
+---
+
+## 🔹 DATA FLOW
+
+* Patient input → Backend
+* Backend:
+
+  * ML prediction
+  * Rule-based alert
+  * Store latest data
+* Guardian fetches data via `/get_data` API
+
+---
+
+## 🔹 BACKEND STRUCTURE
+
+* app.py:
+
+  * Train ML models (or load)
+  * Routes:
+
+    * /
+    * /patient
+    * /guardian
+    * /predict_mood
+    * /predict_health
+    * /get_data
+
+---
+
+## 🔹 FRONTEND STRUCTURE
+
+* templates/
+
+  * index.html (login selection)
+  * patient.html
+  * guardian.html
+
+* static/
+
+  * style.css
+
+---
+
+## 🔹 UI DESIGN REQUIREMENTS
+
+* Elder-friendly:
+
+  * Large fonts
+  * Big buttons
+  * Simple layout
+
+* Color system:
+
+  * Red → danger
+  * Green → safe
+  * Orange → suggestion
+
+* Modern card-style UI
+
+---
+
+## 🔹 PROJECT STRUCTURE
+
+project/
+│
+├── app.py
+├── data/
+│   ├── mood_data.csv
+│   ├── health_data.csv
+│
+├── templates/
+│   ├── index.html
+│   ├── patient.html
+│   ├── guardian.html
+│
+├── static/
+│   └── style.css
+
+---
+
+## 🔹 FINAL REQUIREMENTS
+
+* Fully working system
+* No errors
+* Runs on port 5000
+* Includes sample CSV datasets
+* Includes ML model training
+* Includes SMS alert integration
+* Includes both portals working
+* Clean, responsive UI
+* Real-time updates working
+
+---
+
+The final output should be a complete working application with backend, frontend, ML models, real-time alerts, SMS integration, and dual portal system fully implemented.
