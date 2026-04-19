@@ -1,0 +1,159 @@
+Create a full-stack AI-based elderly care web application using Python (Flask) for backend and HTML, CSS, JavaScript for frontend. The system must be production-like, modular, and fully functional.
+
+---
+
+## 🔹 CORE FEATURES
+
+1. Mood Detection (Machine Learning):
+
+* Use TF-IDF + Logistic Regression
+* Train using CSV dataset (data/mood_data.csv)
+* Create `/predict_mood` API
+* Return mood labels: happy, sad, low, neutral
+
+2. Health Prediction (Machine Learning):
+
+* Use Decision Tree or Random Forest
+* Train using CSV dataset (data/health_data.csv)
+* Create `/predict_health` API
+* Return risk levels: low, medium, high
+
+3. Real-Time Monitoring (Rule-Based System):
+
+* If heart_rate > 120 → trigger alert
+* If spo2 < 90 → trigger emergency
+* Combine ML + rule-based logic
+
+---
+
+## 🔹 ADVANCED FEATURES
+
+4. Voice Assistant:
+
+* Use browser SpeechRecognition for voice input
+* Use SpeechSynthesis for voice output
+* Auto-fill text field from voice
+
+5. SMS Alert System (IMPORTANT):
+
+* Integrate Twilio API
+* Send SMS to a caregiver phone number
+* Trigger SMS when:
+
+  * heart rate is abnormal
+  * oxygen level is low
+* Include patient data in SMS:
+  (heart rate, spo2, status)
+
+6. Smart Suggestion Engine:
+
+* Based on mood + health:
+
+  * sad → suggest music
+  * low activity → suggest walking
+  * high risk → alert caregiver
+* Use rule-based logic
+
+7. User Interface (Elder-Friendly):
+
+* Large fonts and buttons
+* Clean modern card layout
+* Color-coded alerts:
+
+  * Red → danger
+  * Green → safe
+  * Orange → suggestion
+* Responsive design (mobile-friendly)
+
+---
+
+## 🔹 FRONTEND FEATURES
+
+* Input fields:
+
+  * Text / Voice input
+  * Heart rate
+  * SpO2
+
+* Buttons:
+
+  * Speak
+  * Analyze
+
+* Display:
+
+  * Mood result
+  * Health risk
+  * Alerts (visual + text)
+  * Suggestions
+
+* Use fetch() to call Flask APIs
+
+---
+
+## 🔹 BACKEND STRUCTURE
+
+* app.py (Flask app)
+* Train ML models inside app or separate script
+* Load models at runtime
+* Use pandas + scikit-learn
+
+---
+
+## 🔹 PROJECT STRUCTURE
+
+project/
+│
+├── app.py
+├── data/
+│   ├── mood_data.csv
+│   ├── health_data.csv
+│
+├── templates/
+│   └── index.html
+│
+├── static/
+│   └── style.css
+
+---
+
+## 🔹 SMS IMPLEMENTATION (Twilio)
+
+* Install twilio library
+
+* Add:
+
+  * account_sid
+  * auth_token
+  * Twilio phone number
+  * Caregiver phone number
+
+* Create function:
+  send_sms(message)
+
+* Trigger SMS inside health alert logic
+
+---
+
+## 🔹 EXTRA ADVANCED FEATURES (BONUS)
+
+* Add simple dashboard (history of inputs)
+* Add caregiver view (optional)
+* Add alert logs
+* Add voice feedback for alerts
+
+---
+
+## 🔹 FINAL REQUIREMENTS
+
+* Fully working application
+* No errors
+* Runs on port 5000
+* Includes sample CSV datasets
+* Clean UI + smooth UX
+* Real-time alerts + SMS working
+* Code should be well-structured and readable
+
+---
+
+The final output should be a complete, ready-to-run application with backend, frontend, ML models, and alert system fully integrated.
